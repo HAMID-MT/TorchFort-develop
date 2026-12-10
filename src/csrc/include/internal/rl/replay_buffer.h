@@ -16,7 +16,9 @@
  */
 
 #pragma once
+#include <algorithm>
 #include <deque>
+#include <vector>
 #include <random>
 #include <tuple>
 
@@ -84,6 +86,11 @@ public:
                       RewardReductionMode reward_reduction_mode, int device)
       : ReplayBuffer(max_size, min_size, n_envs, device), rng_(), gamma_(gamma), nstep_(nstep) {
 
+    if (nstep_ < 1 ||
+        static_cast<size_t>(nstep_) > max_size_) {
+      throw std::invalid_argument("Invalid replay nstep");
+    }
+
     // set up reward reduction mode
     skip_incomplete_steps_ = true;
     if (reward_reduction_mode == RewardReductionMode::MeanNoSkip) {
@@ -125,16 +132,74 @@ public:
     auto rc = r.to(device_, r.dtype(), /* non_blocking = */ false, /* copy = */ true);
     auto dc = d.to(device_, d.dtype(), /* non_blocking = */ false, /* copy = */ true);
 
+    if (usesEligibilityCache()) {
+      auto dc_cpu = dc.to(torch::kCPU)
+                       .to(torch::kFloat32)
+                       .contiguous()
+                       .view({-1});
+
+      if (dc_cpu.numel() != static_cast<int64_t>(n_envs_)) {
+        throw std::invalid_argument("Invalid terminal tensor size");
+      }
+
+      std::vector<unsigned char> flags(n_envs_);
+      auto ptr = dc_cpu.data_ptr<float>();
+
+      for (size_t e = 0; e < n_envs_; ++e) {
+        flags[e] = std::abs(ptr[e] - 1.f) < 1.e-6;
+      }
+
+      terminal_batches_.push_back(std::move(flags));
+    }
+
     // add the newest element to the back
     buffer_.push_back(std::make_tuple(sc, ac, spc, rc, dc));
 
     // if we reached max size already, remove the oldest element
     if (buffer_.size() > max_size_) {
       buffer_.pop_front();
+
+      if (usesEligibilityCache()) {
+        terminal_batches_.pop_front();
+        eligible_count_ -= eligible_envs_.front().size();
+        eligible_envs_.pop_front();
+      }
+    }
+
+    if (usesEligibilityCache() &&
+        buffer_.size() >= static_cast<size_t>(nstep_)) {
+
+      const size_t start =
+          buffer_.size() - static_cast<size_t>(nstep_);
+
+      std::vector<size_t> eligible;
+
+      for (size_t e = 0; e < n_envs_; ++e) {
+        bool valid = true;
+
+        // A terminal flag is allowed only at the
+        // final transition of a complete rollout.
+        for (int off = 0; off < nstep_ - 1; ++off) {
+          if (terminal_batches_[start + off][e]) {
+            valid = false;
+            break;
+          }
+        }
+
+        if (valid) eligible.push_back(e);
+      }
+
+      eligible_count_ += eligible.size();
+      eligible_envs_.push_back(std::move(eligible));
     }
   }
 
   std::tuple<torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor, torch::Tensor> sample(int batch_size) {
+
+    if (batch_size <= 0 || !isReady()) {
+      throw std::runtime_error(
+          "UniformReplayBuffer::sample: replay not ready");
+    }
 
     // add no grad guard
     torch::NoGradGuard no_grad;
@@ -150,17 +215,55 @@ public:
     // we need the tensor options too
     auto options = torch::TensorOptions().dtype(torch::kFloat32);
 
-    // be careful, the interval is CLOSED! We need to exclude the upper bound
-    std::uniform_int_distribution<size_t> uniform_dist(0, (buffer_.size() - nstep_) * n_envs_);
+    const size_t starts =
+        buffer_.size() - static_cast<size_t>(nstep_) + 1;
+
+    std::vector<size_t> cumulative;
+
+    if (usesEligibilityCache()) {
+      cumulative.reserve(eligible_envs_.size());
+      size_t count = 0;
+
+      for (const auto& envs : eligible_envs_) {
+        count += envs.size();
+        cumulative.push_back(count);
+      }
+
+      if (eligible_envs_.size() != starts ||
+          count != eligible_count_) {
+        throw std::logic_error("Invalid replay eligibility cache");
+      }
+    }
+
+    const size_t total = usesEligibilityCache()
+        ? eligible_count_ : starts * n_envs_;
+
+    std::uniform_int_distribution<size_t>
+        uniform_dist(0, total - 1);
+
     int sample = 0;
     while (sample < batch_size) {
 
-      // global index
-      auto glob_idx = uniform_dist(rng_);
+      const size_t glob_idx = uniform_dist(rng_);
 
-      // we assume that glob_idx = env_idx + n_envs * step_idx
-      int64_t env_idx = glob_idx % n_envs_;
-      int64_t step_idx = glob_idx / n_envs_;
+      int64_t env_idx;
+      int64_t step_idx;
+
+      if (usesEligibilityCache()) {
+        auto it = std::upper_bound(
+            cumulative.begin(), cumulative.end(), glob_idx);
+
+        step_idx = it - cumulative.begin();
+
+        const size_t offset =
+            step_idx == 0 ? 0 : cumulative[step_idx - 1];
+
+        env_idx = eligible_envs_[step_idx][glob_idx - offset];
+
+      } else {
+        env_idx = glob_idx % n_envs_;
+        step_idx = glob_idx / n_envs_;
+      }
 
       // emit the sample at index
       std::tie(stens, atens, sptens, rtens, dtens) = buffer_.at(step_idx);
@@ -172,36 +275,51 @@ public:
       rtens_list[sample] = rtens.index({env_idx}).clone();
       dtens_list[sample] = dtens.index({env_idx}).clone();
 
-      // if nstep > 1, perform rollout
-      float r_norm = 1.;
+      // Stop accumulating immediately at a terminal transition.
+      float r_norm = 1.f;
       int r_count = 1;
-      bool skip = false;
-      torch::Tensor deff = 1. - dtens_list[sample];
-      for (int off = 1; off < nstep_; ++off) {
-        std::tie(stens, atens, sptens, rtens, dtens) = buffer_.at(step_idx + off);
-        sptens_list[sample] = sptens.index({env_idx, "..."}).clone();
-        auto gamma_eff = static_cast<float>(std::pow(gamma_, off));
-        rtens_list[sample] += gamma_eff * rtens.index({env_idx});
-        r_norm += gamma_eff;
-        r_count++;
 
-        // update deff
-        float d = dtens.index({env_idx}).item<float>();
-        if (std::abs(d - 1.) < 1.e-6) {
-          // episode ended: 1-d = 0
-          deff *= 0.;
-          if ((off != nstep_ - 1) && skip_incomplete_steps_) {
-            skip = true;
+      if (nstep_ > 1) {
+        auto terminal_at = [&](size_t off) {
+          if (usesEligibilityCache()) {
+            return terminal_batches_[step_idx + off][env_idx] != 0;
           }
-        } else {
-          // episode continues: 1-d = 1
-          deff *= 1.;
-        }
-      }
-      dtens_list[sample] = (1. - deff).clone();
 
-      if (skip) {
-        continue;
+          return std::abs(
+              dtens.index({env_idx}).item<float>() - 1.f
+          ) < 1.e-6;
+        };
+
+        bool terminal = terminal_at(0);
+
+        for (int off = 1; off < nstep_ && !terminal; ++off) {
+
+          std::tie(stens, atens, sptens, rtens, dtens) =
+              buffer_.at(step_idx + off);
+
+          sptens_list[sample] =
+              sptens.index({env_idx, "..."}).clone();
+
+          const auto gamma_eff =
+              static_cast<float>(std::pow(gamma_, off));
+
+          rtens_list[sample] +=
+              gamma_eff * rtens.index({env_idx});
+
+          r_norm += gamma_eff;
+          r_count++;
+
+          terminal = terminal_at(off);
+        }
+
+        if (skip_incomplete_steps_ && r_count != nstep_) {
+          throw std::logic_error(
+              "Incomplete rollout in replay eligibility cache");
+        }
+
+        dtens_list[sample] = torch::full_like(
+            dtens_list[sample], terminal ? 1.f : 0.f);
+
       }
 
       // reward normalization if requested:
@@ -249,10 +367,17 @@ public:
   }
 
   // check functions
-  bool isReady() const { return (buffer_.size() >= min_size_); }
+  bool isReady() const {
+    return buffer_.size() >= min_size_ &&
+           buffer_.size() >= static_cast<size_t>(nstep_) &&
+           (!usesEligibilityCache() || eligible_count_ > 0);
+  }
 
   void reset() {
     buffer_.clear();
+    terminal_batches_.clear();
+    eligible_envs_.clear();
+    eligible_count_ = 0;
 
     return;
   }
@@ -309,8 +434,8 @@ public:
     torch::load(r_data, root_dir / "r_data.pt");
     torch::load(d_data, root_dir / "d_data.pt");
 
-    // iterate over loaded data and populate buffer
-    buffer_.clear();
+    // Rebuild eligibility from saved terminal flags.
+    this->reset();
     for (size_t index = 0; index < s_data.size(); ++index) {
       auto s = s_data[index];
       auto a = a_data[index];
@@ -333,6 +458,14 @@ public:
   torch::Device device() const { return device_; }
 
 private:
+  bool usesEligibilityCache() const {
+    return skip_incomplete_steps_ && nstep_ > 1;
+  }
+
+  std::deque<std::vector<unsigned char>> terminal_batches_;
+  std::deque<std::vector<size_t>> eligible_envs_;
+  size_t eligible_count_ = 0;
+
   // the rbuffer contains tuples: (s, a, s', r, d)
   std::deque<BufferEntry> buffer_;
   // rng
