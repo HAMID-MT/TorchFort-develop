@@ -1,0 +1,66 @@
+SAC ANTI2 VALIDATION PROVENANCE
+Validation date: 2026-12-23
+
+Base commit:
+793ef3e4a09c5adc5f5ea3bc2d56b268a3314020
+
+Clean implementation commit:
+2b3c653a2210b0838a7e58f77efedd7426b47d7c
+
+Branch: hamid/sac-anti2-replay-20261222
+
+Clean build job: 5241777
+Clean regression job: 5242013
+Instrumented build job: 5242302
+Instrumented regression job: 5242426
+
+PyTorch: 2.8.0+cu129
+Regression seed: 314159
+Native training updates per case: 1
+
+
+===== COMPILED LIBRARIES =====
+OLD 961767aac146b3cb1c932b74111419a9ca2a7e69f045a25dadd1f472cc1e4ae8
+NEW 99ef0ac912b3fcf03e1190e6b4dc5b7cdcdeaed40a422ea0567b516f99764a42
+AUDIT 29e762607c9bfc5dd2fa7b6a3fe3d9099a2edcd98e5b90aedfe015425c3acc58
+
+===== SOURCE AND BUILD EVIDENCE =====
+b67afd10e0c74e54b5a6ab9ca1f96378716cb76a8be2210efc876a7b7dd665bd  anti2_source.patch
+b802efd74cf33d0222c2572994143433eec7f576b9c179f9aa35318ac99e7059  source.sha256
+29622d1bf0a037913e293f917776eb6527da56338429be090c29aae0e497ef78  modified_sources.sha256
+d234fe254c7af7bfb89535bdb68f9a51c010abd7fb003a9674a5399ed0cc3666  build_inputs.sha256
+76123804caff86295abf22b4b1ad21d17660c87fb3151140f065624a5ce0a05c  build_anti2.sh
+f22674809eeb47a2e70a55aaae5ee3476c9ea117b22e9b8df7512d9bafaef33d  build.sbatch
+193f81f168591a4d7f34d059bbb744427940ff0a4428571d6c71bf2d6f693f18  base_commit.txt
+
+===== HISTORICAL REGRESSION EVIDENCE =====
+d5838147a40c6d7cc44a3f41d5288ad58ffda5496a0da1a3df0c0e70cea63e39  results.sha256
+32d49d7698ecc23e2da542094a5a7b44f02f74e30fcd5294a459a639b97f30f4  execution.sha256
+befd565c5817497f7c646d270d43ac8cc6aab711859c00df6733e4b6c1558b70  adam_reconstruction.sha256
+8b23df7eda85658783f39a23252c560a096b8db31dd1f5203b06c19dfb299300  train_one.py
+a557394c5871e4ccd0a41f3a8d43ba16133b38ba6abf6496cdb5469bbf06bcfa  train.sbatch
+
+===== INSTRUMENTED AUDIT EVIDENCE =====
+2c80386cedc361481bb9d6b55d0464e7693a6f1511023c68ac903b5bbc7b1dc4  preparation.sha256
+4586b263b01de67aa2d5ec161a2ceb7bbdf41fff5b94a6dea16c3707997b2041  checkpoint.sha256
+53c9cafc06c14b750857a74f7d29796def6c7c0b6eebe7883df3ffad3a1841e1  execution.sha256
+773a61ef85456c8b33990c3aaf4c70173daee7fe01b853dd30593dcf66ec90cf  results.sha256
+8b23df7eda85658783f39a23252c560a096b8db31dd1f5203b06c19dfb299300  train_one.py
+
+===== VALIDATION SUMMARY =====
+Original checkpoint files per case: 24
+Experimental cases: 6
+Checkpoint comparisons: 120
+Exact semantic matches: 118
+Intended differences: 2
+Failed comparisons: 0
+Actor parameter tensors: 10
+Actor parameter elements: 17539
+Gradient relative L2 error: 5.932555085455919e-07
+Adam parameter maximum error: 1.862645149231e-09
+Single-update numerical validation: PASS
+Independent bitwise library rebuild: NOT PERFORMED
+Distributed MPI validation: NOT ESTABLISHED
+Long-term training superiority: NOT ESTABLISHED
+Physical WMLES superiority: NOT ESTABLISHED
+

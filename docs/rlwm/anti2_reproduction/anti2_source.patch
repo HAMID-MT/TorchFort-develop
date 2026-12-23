@@ -1,0 +1,191 @@
+diff --git a/src/csrc/include/internal/rl/distributions.h b/src/csrc/include/internal/rl/distributions.h
+index 568fa12..ab02629 100644
+--- a/src/csrc/include/internal/rl/distributions.h
++++ b/src/csrc/include/internal/rl/distributions.h
+@@ -16,6 +16,7 @@
+  */
+ 
+ #pragma once
++#include <tuple>
+ #include <cmath>
+ #include <torch/torch.h>
+ 
+@@ -46,6 +47,14 @@ public:
+     return torch::Tensor(mu_ + sigma_ * noise).clone();
+   }
+ 
++  // Draw one Gaussian perturbation and its antithetic counterpart.
++  // Both samples retain the original Gaussian marginal distribution.
++  std::tuple<torch::Tensor, torch::Tensor> rsampleAntithetic() {
++    auto noise = torch::empty_like(mu_).normal_(0., 1.);
++    auto perturbation = sigma_ * noise;
++    return std::make_tuple(mu_ + perturbation, mu_ - perturbation);
++  }
++
+   torch::Tensor log_prob(torch::Tensor value) {
+     auto var = torch::square(sigma_);
+     auto log_sigma = sigma_.log();
+diff --git a/src/csrc/include/internal/rl/off_policy/sac.h b/src/csrc/include/internal/rl/off_policy/sac.h
+index 4cdd5a6..4817305 100644
+--- a/src/csrc/include/internal/rl/off_policy/sac.h
++++ b/src/csrc/include/internal/rl/off_policy/sac.h
+@@ -58,7 +58,8 @@ void train_sac(const PolicyPack& p_model, const std::vector<ModelPack>& q_models
+                torch::Tensor d_tensor, const std::shared_ptr<AlphaModel>& alpha_model,
+                const std::shared_ptr<torch::optim::Optimizer>& alpha_optimizer,
+                const std::shared_ptr<BaseLRScheduler>& alpha_lr_scheduler, const T& target_entropy, const T& gamma,
+-               const T& rho, T& p_loss_val, T& q_loss_val) {
++               const T& rho, T& p_loss_val, T& q_loss_val,
++               bool actor_antithetic = false) {
+ 
+   // nvtx marker
+   torchfort::nvtx::rangePush("torchfort_train_sac");
+@@ -215,15 +216,37 @@ void train_sac(const PolicyPack& p_model, const std::vector<ModelPack>& q_models
+   p_model.model->train();
+ 
+   torch::Tensor action_old_pred_tensor, action_old_pred_log_prob;
+-  std::tie(action_old_pred_tensor, action_old_pred_log_prob) = (p_model.model)->forwardNoise(state_old_tensor);
++  auto actor_states = state_old_tensor;
+ 
+-  // Use all Qs
+-  // attention: we need to use gradient ASCENT on L here, which means we need to do gradient DESCENT on -L
++  if (actor_antithetic) {
++    // Pair each observation with opposite Gaussian perturbations.
++    // Keep the original replay batch for critic and alpha updates.
++    auto gaussian =
++        std::dynamic_pointer_cast<GaussianPolicy>(p_model.model);
++
++    if (!gaussian) {
++      THROW_INVALID_USAGE("ANTI2 requires a GaussianPolicy.");
++    }
++
++    std::tie(action_old_pred_tensor, action_old_pred_log_prob) =
++        gaussian->forwardAntithetic(state_old_tensor);
++
++    // Batch ordering must match the positive and negative action blocks.
++    actor_states = torch::cat(
++        {state_old_tensor, state_old_tensor}, 0);
++
++  } else {
++    std::tie(action_old_pred_tensor, action_old_pred_log_prob) =
++        (p_model.model)->forwardNoise(state_old_tensor);
++  }
++
++  // Select the minimum Q independently for every sampled action.
++  // The existing mean reduction averages both antithetic members.
+   torch::Tensor q_tens = torch::squeeze(
+-      q_models[0].model->forward(std::vector<torch::Tensor>{state_old_tensor, action_old_pred_tensor})[0], 1);
++      q_models[0].model->forward(std::vector<torch::Tensor>{actor_states, action_old_pred_tensor})[0], 1);
+   for (int i = 1; i < q_models.size(); ++i) {
+     auto q_tmp_tensor = torch::squeeze(
+-        q_models[i].model->forward(std::vector<torch::Tensor>{state_old_tensor, action_old_pred_tensor})[0], 1);
++        q_models[i].model->forward(std::vector<torch::Tensor>{actor_states, action_old_pred_tensor})[0], 1);
+     q_tens = torch::minimum(q_tens, q_tmp_tensor);
+   }
+   // entropy regularization
+@@ -395,6 +418,8 @@ private:
+   std::shared_ptr<Comm> system_comm_;
+ 
+   // some parameters
++  // Optional variance reduction for SAC actor optimization only.
++  bool actor_antithetic_ = false;
+   int batch_size_;
+   int num_critics_;
+   int nstep_;
+diff --git a/src/csrc/include/internal/rl/policy.h b/src/csrc/include/internal/rl/policy.h
+index d4b2675..d9c0ba1 100644
+--- a/src/csrc/include/internal/rl/policy.h
++++ b/src/csrc/include/internal/rl/policy.h
+@@ -115,6 +115,10 @@ public:
+   // forward routines
+   std::tuple<torch::Tensor, torch::Tensor> evaluateAction(torch::Tensor state, torch::Tensor action);
+   std::tuple<torch::Tensor, torch::Tensor> forwardNoise(torch::Tensor state);
++
++  // Return paired actions and log probabilities in [+epsilon, -epsilon]
++  // batch order for variance-reduced SAC actor optimization.
++  std::tuple<torch::Tensor, torch::Tensor> forwardAntithetic(torch::Tensor state);
+   torch::Tensor forwardDeterministic(torch::Tensor state);
+ 
+ protected:
+diff --git a/src/csrc/rl/off_policy/sac.cpp b/src/csrc/rl/off_policy/sac.cpp
+index 9fa39b5..145188e 100644
+--- a/src/csrc/rl/off_policy/sac.cpp
++++ b/src/csrc/rl/off_policy/sac.cpp
+@@ -63,8 +63,21 @@ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_
+   if (algo_node["parameters"]) {
+     auto params = get_params(algo_node["parameters"]);
+     std::set<std::string> supported_params{"batch_size", "num_critics", "nstep", "nstep_reward_reduction",
+-                                           "gamma",      "rho",         "alpha", "target_entropy"};
++                                           "gamma",      "rho",         "alpha", "target_entropy", "actor_sampling_mode"};
+     check_params(supported_params, params.keys());
++    // Preserve historical SAC sampling unless explicitly enabled.
++    const auto actor_sampling_mode =
++        params.get_param<std::string>("actor_sampling_mode", "single")[0];
++
++    if (actor_sampling_mode == "single") {
++      actor_antithetic_ = false;
++    } else if (actor_sampling_mode == "anti2") {
++      actor_antithetic_ = true;
++    } else {
++      THROW_INVALID_USAGE(
++          "actor_sampling_mode must be single or anti2.");
++    }
++
+     batch_size_ = params.get_param<int>("batch_size")[0];
+     num_critics_ = params.get_param<int>("num_critics", 2)[0];
+     gamma_ = params.get_param<float>("gamma")[0];
+@@ -659,7 +672,7 @@ void SACSystem::trainStep(float& p_loss_val, float& q_loss_val) {
+ 
+   // train step
+   train_sac(p_model_, q_models_, q_models_target_, s, sp, a, r, d, alpha_model_, alpha_optimizer_, alpha_lr_scheduler_,
+-            target_entropy_, static_cast<float>(std::pow(gamma_, nstep_)), rho_, p_loss_val, q_loss_val);
++            target_entropy_, static_cast<float>(std::pow(gamma_, nstep_)), rho_, p_loss_val, q_loss_val, actor_antithetic_);
+ }
+ 
+ } // namespace off_policy
+diff --git a/src/csrc/rl/policy.cpp b/src/csrc/rl/policy.cpp
+index 93af204..8e6bfd3 100644
+--- a/src/csrc/rl/policy.cpp
++++ b/src/csrc/rl/policy.cpp
+@@ -111,6 +111,42 @@ std::tuple<torch::Tensor, torch::Tensor> GaussianPolicy::forwardNoise(torch::Ten
+   return std::make_tuple(action, log_prob);
+ }
+ 
++// Evaluate both members of an antithetic pair using one policy
++// network evaluation. Preserve the original squashed Gaussian density.
++std::tuple<torch::Tensor, torch::Tensor>
++GaussianPolicy::forwardAntithetic(torch::Tensor state) {
++  auto pi_dist = getDistribution_(state);
++
++  torch::Tensor positive, negative;
++  std::tie(positive, negative) = pi_dist->rsampleAntithetic();
++
++  auto evaluate = [&](torch::Tensor action) {
++    auto log_prob =
++        torch::sum(torch::flatten(pi_dist->log_prob(action), 1), 1, false);
++
++    if (squashed_) {
++      auto correction = torch::sum(
++          torch::flatten(
++              2. * (std::log(2.) - action -
++                    torch::softplus(-2. * action)), 1),
++          1, false);
++
++      log_prob = log_prob - correction;
++      action = TanhBijector::forward(action);
++    }
++
++    return std::make_tuple(action, log_prob);
++  };
++
++  torch::Tensor a_plus, a_minus, lp_plus, lp_minus;
++  std::tie(a_plus, lp_plus) = evaluate(positive);
++  std::tie(a_minus, lp_minus) = evaluate(negative);
++
++  return std::make_tuple(
++      torch::cat({a_plus, a_minus}, 0),
++      torch::cat({lp_plus, lp_minus}, 0));
++}
++
+ torch::Tensor GaussianPolicy::forwardDeterministic(torch::Tensor state) {
+   // predict mu is the only part
+   auto action = p_mu_log_sigma_->forward(std::vector<torch::Tensor>{state})[0];
