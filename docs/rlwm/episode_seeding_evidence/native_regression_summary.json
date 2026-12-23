@@ -1,0 +1,10 @@
+{
+  "arms": 6,
+  "exact_archive_comparisons": 144,
+  "byte_identical_archives": 120,
+  "replay_preservation_comparisons": 30,
+  "exact_loss_comparisons": 12,
+  "configuration_acceptances": 8,
+  "configuration_rejections": 16,
+  "status": "PASS"
+}

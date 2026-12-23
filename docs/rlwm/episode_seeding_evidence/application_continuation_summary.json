@@ -1,0 +1,454 @@
+[
+  {
+    "arm": "A_RAW_SINGLE",
+    "replay": {
+      "s_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          89,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "sp_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          89,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "a_data": {
+        "old_shape": [
+          45,
+          12800,
+          1
+        ],
+        "new_shape": [
+          89,
+          12800,
+          1
+        ],
+        "prefix_exact": true
+      },
+      "r_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          89,
+          12800
+        ],
+        "prefix_exact": true
+      },
+      "d_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          89,
+          12800
+        ],
+        "prefix_exact": true
+      }
+    },
+    "optimizers": {
+      "policy": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "critic_0": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "critic_1": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "alpha": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      }
+    },
+    "episode2_reward_mean": 0.020920040319648555,
+    "episode2_reward_std": 0.32269094345200855,
+    "terminal_batches": [
+      44,
+      88
+    ],
+    "old_batches": 45,
+    "new_batches": 89,
+    "new_agent_transitions": 563200
+  },
+  {
+    "arm": "B_NORM_SINGLE",
+    "replay": {
+      "s_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          90,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "sp_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          90,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "a_data": {
+        "old_shape": [
+          45,
+          12800,
+          1
+        ],
+        "new_shape": [
+          90,
+          12800,
+          1
+        ],
+        "prefix_exact": true
+      },
+      "r_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          90,
+          12800
+        ],
+        "prefix_exact": true
+      },
+      "d_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          90,
+          12800
+        ],
+        "prefix_exact": true
+      }
+    },
+    "optimizers": {
+      "policy": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "critic_0": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "critic_1": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "alpha": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      }
+    },
+    "episode2_reward_mean": 0.021672512533545248,
+    "episode2_reward_std": 0.32264344490436714,
+    "terminal_batches": [
+      44,
+      89
+    ],
+    "old_batches": 45,
+    "new_batches": 90,
+    "new_agent_transitions": 576000
+  },
+  {
+    "arm": "C_RAW_ANTI2",
+    "replay": {
+      "s_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          89,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "sp_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          89,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "a_data": {
+        "old_shape": [
+          45,
+          12800,
+          1
+        ],
+        "new_shape": [
+          89,
+          12800,
+          1
+        ],
+        "prefix_exact": true
+      },
+      "r_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          89,
+          12800
+        ],
+        "prefix_exact": true
+      },
+      "d_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          89,
+          12800
+        ],
+        "prefix_exact": true
+      }
+    },
+    "optimizers": {
+      "policy": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "critic_0": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "critic_1": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      },
+      "alpha": {
+        "before": [
+          615
+        ],
+        "after": [
+          1275
+        ],
+        "increment": 660
+      }
+    },
+    "episode2_reward_mean": 0.020974996868250165,
+    "episode2_reward_std": 0.32218539834330634,
+    "terminal_batches": [
+      44,
+      88
+    ],
+    "old_batches": 45,
+    "new_batches": 89,
+    "new_agent_transitions": 563200
+  },
+  {
+    "arm": "D_NORM_ANTI2",
+    "replay": {
+      "s_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          90,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "sp_data": {
+        "old_shape": [
+          45,
+          12800,
+          4
+        ],
+        "new_shape": [
+          90,
+          12800,
+          4
+        ],
+        "prefix_exact": true
+      },
+      "a_data": {
+        "old_shape": [
+          45,
+          12800,
+          1
+        ],
+        "new_shape": [
+          90,
+          12800,
+          1
+        ],
+        "prefix_exact": true
+      },
+      "r_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          90,
+          12800
+        ],
+        "prefix_exact": true
+      },
+      "d_data": {
+        "old_shape": [
+          45,
+          12800
+        ],
+        "new_shape": [
+          90,
+          12800
+        ],
+        "prefix_exact": true
+      }
+    },
+    "optimizers": {
+      "policy": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "critic_0": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "critic_1": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      },
+      "alpha": {
+        "before": [
+          615
+        ],
+        "after": [
+          1290
+        ],
+        "increment": 675
+      }
+    },
+    "episode2_reward_mean": 0.02166949830821373,
+    "episode2_reward_std": 0.32132291287498943,
+    "terminal_batches": [
+      44,
+      89
+    ],
+    "old_batches": 45,
+    "new_batches": 90,
+    "new_agent_transitions": 576000
+  }
+]
