@@ -393,8 +393,56 @@ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_
     auto rb_node = system_node["replay_buffer"];
     std::string rb_type = sanitize(rb_node["type"].as<std::string>());
     if (rb_node["parameters"]) {
+      // Validate the optional seed before generic YAML conversion.
+      bool has_replay_seed = false;
+      unsigned int replay_seed = 0u;
+
+      for (const auto& entry : rb_node["parameters"]) {
+        if (sanitize(entry.first.as<std::string>()) != "seed") {
+          continue;
+        }
+
+        if (has_replay_seed) {
+          THROW_INVALID_USAGE("Duplicate replay seed parameter.");
+        }
+        has_replay_seed = true;
+
+        const auto node = entry.second;
+        std::string text;
+
+        if (node.IsScalar()) {
+          text = node.Scalar();
+        } else if (node.IsSequence() && node.size() == 1 &&
+                   node[0].IsScalar()) {
+          text = node[0].Scalar();
+        } else {
+          THROW_INVALID_USAGE(
+              "Replay seed requires one nonnegative integer.");
+        }
+
+        if (text.empty() ||
+            text.find_first_not_of("0123456789") != std::string::npos) {
+          THROW_INVALID_USAGE(
+              "Replay seed requires decimal digits only.");
+        }
+
+        int value = 0;
+        std::size_t consumed = 0;
+        try {
+          value = std::stoi(text, &consumed, 10);
+        } catch (const std::exception&) {
+          THROW_INVALID_USAGE("Replay seed is outside the integer range.");
+        }
+
+        if (consumed != text.size() || value < 0) {
+          THROW_INVALID_USAGE("Invalid replay seed.");
+        }
+
+        replay_seed = static_cast<unsigned int>(value);
+      }
+
       auto params = get_params(rb_node["parameters"]);
-      std::set<std::string> supported_params{"type", "max_size", "min_size", "n_envs"};
+      std::set<std::string> supported_params{"type", "max_size", "min_size", "n_envs", "seed"};
       check_params(supported_params, params.keys());
       auto max_size = static_cast<size_t>(params.get_param<int>("max_size")[0]);
       auto min_size = static_cast<size_t>(params.get_param<int>("min_size")[0]);
@@ -404,6 +452,12 @@ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_
       if (rb_type == "uniform") {
         replay_buffer_ = std::make_shared<UniformReplayBuffer>(max_size, min_size, n_envs, gamma_, nstep_,
                                                                nstep_reward_reduction_, rb_device);
+
+        // Optional centralized replay RNG initialization.
+        // Omission preserves the historical default RNG state.
+        if (has_replay_seed) {
+          replay_buffer_->setSeed(replay_seed);
+        }
       } else {
         THROW_INVALID_USAGE(rb_type);
       }
