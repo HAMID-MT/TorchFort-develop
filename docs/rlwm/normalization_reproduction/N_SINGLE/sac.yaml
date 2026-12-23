@@ -1,0 +1,78 @@
+general:
+  report_frequency: 1
+  enable_wandb_hook: 0
+  verbose: 1
+algorithm:
+  type: sac
+  parameters:
+    batch_size: 256
+    nstep: 5
+    nstep_reward_reduction: sum
+    num_critics: 2
+    gamma: 0.995
+    rho: 0.99
+    alpha: 0.2
+    actor_sampling_mode: single
+    state_normalization: fixed
+    state_mean: [-2.3383458921997216, 8.20290705614303, 0.01463021761733711, 0.018979646634755026]
+    state_std: [37.804582365717955, 37.7197074354211, 0.05559936129355834, 1.599503992471742]
+actor:
+  type: parameter_noise
+  parameters:
+    a_low: -1.0
+    a_high: 1.0
+replay_buffer:
+  type: uniform
+  parameters:
+    max_size: 1280000
+    min_size: 51200
+    n_envs: 12800
+policy_model:
+  type: SACMLP
+  parameters:
+    dropout: 0.0
+    layer_sizes:
+    - 4
+    - 128
+    - 128
+    - 1
+    hidden_activation: softsign
+    state_dependent_sigma: false
+    log_sigma_init: 0.0
+critic_model:
+  type: CriticMLP
+  parameters:
+    dropout: 0.0
+    layer_sizes:
+    - 5
+    - 128
+    - 128
+    - 1
+alpha_optimizer:
+  type: adam
+  parameters:
+    learning_rate: 1e-4
+    beta1: 0.9
+    beta2: 0.999
+    weight_decay: 0
+    eps: 1e-6
+    amsgrad: 0
+optimizer:
+  type: adam
+  parameters:
+    learning_rate: 2.9729638140207383e-05
+    beta1: 0.9
+    beta2: 0.999
+    weight_decay: 1e-3
+    eps: 1e-6
+    amsgrad: 0
+policy_lr_scheduler:
+  type: step
+  parameters:
+    step_size: 1
+    gamma: 1.0
+critic_lr_scheduler:
+  type: step
+  parameters:
+    step_size: 1
+    gamma: 1.0

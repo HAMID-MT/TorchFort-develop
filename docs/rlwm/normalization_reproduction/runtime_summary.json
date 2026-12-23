@@ -1,0 +1,10 @@
+{
+  "runtime_calls": 128,
+  "comparisons": 176,
+  "exact_comparisons": 176,
+  "elements_compared": 180224,
+  "different_elements": 0,
+  "max_absolute_error": 0.0,
+  "max_relative_l2_error": 0.0,
+  "status": "PASS_EXACT"
+}

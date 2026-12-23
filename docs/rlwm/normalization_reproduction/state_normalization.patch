@@ -1,0 +1,428 @@
+diff --git a/src/csrc/include/internal/rl/off_policy/sac.h b/src/csrc/include/internal/rl/off_policy/sac.h
+index 4817305..902d755 100644
+--- a/src/csrc/include/internal/rl/off_policy/sac.h
++++ b/src/csrc/include/internal/rl/off_policy/sac.h
+@@ -420,6 +420,28 @@ private:
+   // some parameters
+   // Optional variance reduction for SAC actor optimization only.
+   bool actor_antithetic_ = false;
++
++  // Optional fixed observation normalization.
++  bool state_normalization_fixed_ = false;
++  torch::Tensor state_mean_;
++  torch::Tensor state_std_;
++  torch::Tensor state_mean_fp32_device_;
++  torch::Tensor state_std_fp32_device_;
++  torch::Tensor state_mean_fp64_device_;
++  torch::Tensor state_std_fp64_device_;
++
++
++  torch::Tensor normalizeState(torch::Tensor state) const;
++
++  void saveNormalizationMetadata(
++      const std::string& checkpoint_dir) const;
++
++  void checkNormalizationMetadata(
++      const std::string& checkpoint_dir) const;
++
++  void checkNormalizationComm(MPI_Comm mpi_comm) const;
++
++
+   int batch_size_;
+   int num_critics_;
+   int nstep_;
+diff --git a/src/csrc/rl/off_policy/sac.cpp b/src/csrc/rl/off_policy/sac.cpp
+index 145188e..bf0b633 100644
+--- a/src/csrc/rl/off_policy/sac.cpp
++++ b/src/csrc/rl/off_policy/sac.cpp
+@@ -16,6 +16,8 @@
+  */
+ 
+ #include <algorithm>
++#include <cmath>
++#include <limits>
+ #include <torch/torch.h>
+ 
+ #include "internal/exceptions.h"
+@@ -55,6 +57,190 @@ torch::Tensor AlphaModel::forward(torch::Tensor input) {
+   return output;
+ }
+ 
++torch::Tensor SACSystem::normalizeState(torch::Tensor state) const {
++  if (!state_normalization_fixed_) {
++    return state;
++  }
++
++  if (!state.defined() || state.dim() < 1) {
++    THROW_INVALID_USAGE("Invalid state tensor for normalization.");
++  }
++
++  if (!state.is_floating_point()) {
++    THROW_INVALID_USAGE("State normalization requires floating-point observations.");
++  }
++
++  if (state.size(-1) != state_mean_.numel()) {
++    THROW_INVALID_USAGE(
++        "Observation dimension does not match normalization statistics.");
++  }
++
++  if (state.device() != state_mean_fp32_device_.device()) {
++    THROW_INVALID_USAGE("Unexpected device for state normalization.");
++  }
++
++  if (state.scalar_type() == torch::kFloat32) {
++    return (state - state_mean_fp32_device_) / state_std_fp32_device_;
++  }
++
++  if (state.scalar_type() == torch::kFloat64) {
++    return (state - state_mean_fp64_device_) / state_std_fp64_device_;
++  }
++
++  THROW_INVALID_USAGE("State normalization supports FP32 and FP64 observations.");
++  return state;
++}
++
++
++// Fixed normalization is part of the network input contract.
++void SACSystem::saveNormalizationMetadata(
++    const std::string& checkpoint_dir) const {
++  const auto path = std::filesystem::path(checkpoint_dir) /
++                    "state_normalization.pt";
++
++  if (!state_normalization_fixed_) {
++    if (std::filesystem::exists(path)) {
++      THROW_INVALID_USAGE(
++          "Cannot overwrite a normalized checkpoint with raw observations.");
++    }
++    return;
++  }
++
++  torch::serialize::OutputArchive archive;
++  archive.write("version", torch::tensor(
++      {1}, torch::TensorOptions().dtype(torch::kInt64)));
++  archive.write("mean", state_mean_);
++  archive.write("std", state_std_);
++
++  const auto temporary = path.string() + ".tmp";
++  archive.save_to(temporary);
++  std::filesystem::rename(temporary, path);
++}
++
++void SACSystem::checkNormalizationMetadata(
++    const std::string& checkpoint_dir) const {
++  const auto path = std::filesystem::path(checkpoint_dir) /
++                    "state_normalization.pt";
++
++  const bool exists = std::filesystem::exists(path);
++
++  if (exists != state_normalization_fixed_) {
++    THROW_INVALID_USAGE(
++        "Checkpoint and configured state normalization modes differ.");
++  }
++
++  if (!exists) {
++    return;
++  }
++
++  torch::serialize::InputArchive archive;
++  archive.load_from(path.string(), torch::Device(torch::kCPU));
++
++  torch::Tensor version, mean, stddev;
++  archive.read("version", version);
++  archive.read("mean", mean);
++  archive.read("std", stddev);
++
++  if (version.scalar_type() != torch::kInt64 ||
++      version.dim() != 1 ||
++      version.numel() != 1 ||
++      version.item<int64_t>() != 1) {
++    THROW_INVALID_USAGE(
++        "Unsupported state normalization metadata version.");
++  }
++
++  if (mean.scalar_type() != torch::kFloat64 ||
++      stddev.scalar_type() != torch::kFloat64 ||
++      mean.dim() != 1 ||
++      stddev.dim() != 1 ||
++      mean.numel() != state_mean_.numel() ||
++      stddev.numel() != state_std_.numel()) {
++    THROW_INVALID_USAGE(
++        "Invalid checkpoint normalization statistics.");
++  }
++
++  if (!torch::equal(mean, state_mean_) ||
++      !torch::equal(stddev, state_std_)) {
++    THROW_INVALID_USAGE(
++        "Checkpoint normalization statistics do not match configuration.");
++  }
++}
++
++void SACSystem::checkNormalizationComm(
++    MPI_Comm mpi_comm) const {
++  auto check_mpi = [](int status) {
++    if (status != MPI_SUCCESS) {
++      THROW_INVALID_USAGE(
++          "MPI state normalization compatibility check failed.");
++    }
++  };
++
++  const int local_mode = state_normalization_fixed_ ? 1 : 0;
++  int min_mode = 0;
++  int max_mode = 0;
++
++  check_mpi(MPI_Allreduce(
++      &local_mode, &min_mode, 1, MPI_INT, MPI_MIN, mpi_comm));
++
++  check_mpi(MPI_Allreduce(
++      &local_mode, &max_mode, 1, MPI_INT, MPI_MAX, mpi_comm));
++
++  if (min_mode != max_mode) {
++    THROW_INVALID_USAGE(
++        "State normalization mode differs across MPI ranks.");
++  }
++
++  if (!state_normalization_fixed_) {
++    return;
++  }
++
++  const long long local_dim = state_mean_.numel();
++  long long min_dim = 0;
++  long long max_dim = 0;
++
++  check_mpi(MPI_Allreduce(
++      &local_dim, &min_dim, 1,
++      MPI_LONG_LONG_INT, MPI_MIN, mpi_comm));
++
++  check_mpi(MPI_Allreduce(
++      &local_dim, &max_dim, 1,
++      MPI_LONG_LONG_INT, MPI_MAX, mpi_comm));
++
++  if (min_dim != max_dim || min_dim <= 0 ||
++      max_dim > std::numeric_limits<int>::max()) {
++    THROW_INVALID_USAGE(
++        "State normalization dimension differs across MPI ranks.");
++  }
++
++  const int count = static_cast<int>(local_dim);
++
++  auto reference_mean = state_mean_.clone().contiguous();
++  auto reference_std = state_std_.clone().contiguous();
++
++  check_mpi(MPI_Bcast(
++      reference_mean.data_ptr<double>(),
++      count, MPI_DOUBLE, 0, mpi_comm));
++
++  check_mpi(MPI_Bcast(
++      reference_std.data_ptr<double>(),
++      count, MPI_DOUBLE, 0, mpi_comm));
++
++  const int local_mismatch =
++      (!torch::equal(reference_mean, state_mean_) ||
++       !torch::equal(reference_std, state_std_)) ? 1 : 0;
++
++  int global_mismatch = 0;
++
++  check_mpi(MPI_Allreduce(
++      &local_mismatch, &global_mismatch,
++      1, MPI_INT, MPI_MAX, mpi_comm));
++
++  if (global_mismatch != 0) {
++    THROW_INVALID_USAGE(
++        "State normalization statistics differ across MPI ranks.");
++  }
++}
++
+ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_device, int rb_device)
+     : RLOffPolicySystem(model_device, rb_device) {
+ 
+@@ -63,8 +249,91 @@ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_
+   if (algo_node["parameters"]) {
+     auto params = get_params(algo_node["parameters"]);
+     std::set<std::string> supported_params{"batch_size", "num_critics", "nstep", "nstep_reward_reduction",
+-                                           "gamma",      "rho",         "alpha", "target_entropy", "actor_sampling_mode"};
++                                           "gamma",      "rho",         "alpha", "target_entropy", "actor_sampling_mode",
++                                           "state_normalization", "state_mean", "state_std"};
+     check_params(supported_params, params.keys());
++    // Fixed statistical preprocessing of raw observations.
++    const auto normalization_mode =
++        params.get_param<std::string>("state_normalization", "none");
++
++    if (normalization_mode.size() != 1) {
++      THROW_INVALID_USAGE("state_normalization requires exactly one value.");
++    }
++
++    const auto normalization_keys = params.keys();
++    const bool has_mean = normalization_keys.count("state_mean") != 0;
++    const bool has_std = normalization_keys.count("state_std") != 0;
++
++    if (normalization_mode[0] == "none") {
++      if (has_mean || has_std) {
++        THROW_INVALID_USAGE(
++            "state_mean and state_std require fixed normalization.");
++      }
++    } else if (normalization_mode[0] == "fixed") {
++      if (!has_mean || !has_std) {
++        THROW_INVALID_USAGE(
++            "Fixed normalization requires state_mean and state_std.");
++      }
++
++      auto parse_statistics = [&](const std::string& key) {
++        std::vector<double> values;
++        for (const auto& entry : params.get_param<std::string>(key)) {
++          std::size_t consumed = 0;
++          double value = 0.0;
++          try {
++            value = std::stod(entry, &consumed);
++          } catch (const std::exception&) {
++            THROW_INVALID_USAGE("Invalid numerical value in " + key);
++          }
++          if (consumed != entry.size() || !std::isfinite(value)) {
++            THROW_INVALID_USAGE("Invalid finite numerical value in " + key);
++          }
++          values.push_back(value);
++        }
++        if (values.empty()) {
++          THROW_INVALID_USAGE("Empty normalization parameter: " + key);
++        }
++        return values;
++      };
++
++      const auto mean = parse_statistics("state_mean");
++      const auto stddev = parse_statistics("state_std");
++
++      if (mean.size() != stddev.size()) {
++        THROW_INVALID_USAGE(
++            "state_mean and state_std must have equal lengths.");
++      }
++
++      for (const auto value : stddev) {
++        if (value <= 0.0) {
++          THROW_INVALID_USAGE("state_std must be strictly positive.");
++        }
++      }
++
++      const auto options = torch::TensorOptions().dtype(torch::kFloat64);
++      state_mean_ = torch::tensor(mean, options);
++      state_std_ = torch::tensor(stddev, options);
++      // Prepare device-local statistics once.
++      const auto mean_fp32 = state_mean_.to(torch::kFloat32);
++      const auto std_fp32 = state_std_.to(torch::kFloat32);
++
++      if (!torch::isfinite(mean_fp32).all().item<bool>() ||
++          !torch::isfinite(std_fp32).all().item<bool>() ||
++          !(std_fp32 > 0).all().item<bool>()) {
++        THROW_INVALID_USAGE(
++            "Normalization statistics are not representable in FP32.");
++      }
++
++      state_mean_fp32_device_ = mean_fp32.to(model_device_);
++      state_std_fp32_device_ = std_fp32.to(model_device_);
++      state_mean_fp64_device_ = state_mean_.to(model_device_);
++      state_std_fp64_device_ = state_std_.to(model_device_);
++
++      state_normalization_fixed_ = true;
++    } else {
++      THROW_INVALID_USAGE("state_normalization must be none or fixed.");
++    }
++
+     // Preserve historical SAC sampling unless explicitly enabled.
+     const auto actor_sampling_mode =
+         params.get_param<std::string>("actor_sampling_mode", "single")[0];
+@@ -279,6 +548,8 @@ int SACSystem::getRank() const {
+ }
+ 
+ void SACSystem::initSystemComm(MPI_Comm mpi_comm) {
++  checkNormalizationComm(mpi_comm);
++
+   // Set up distributed communicators for all models
+   // system
+   system_comm_ = std::make_shared<Comm>(mpi_comm);
+@@ -339,6 +610,19 @@ void SACSystem::saveCheckpoint(const std::string& checkpoint_dir) const {
+   using namespace torchfort;
+   std::filesystem::path root_dir(checkpoint_dir);
+ 
++  const auto normalization_path =
++      root_dir / "state_normalization.pt";
++
++  if (std::filesystem::exists(normalization_path)) {
++    checkNormalizationMetadata(checkpoint_dir);
++  } else if (state_normalization_fixed_ &&
++             std::filesystem::exists(
++                 root_dir / "policy" / "model.pt")) {
++    THROW_INVALID_USAGE(
++        "Cannot overwrite a raw checkpoint with normalized observations.");
++  }
++
++
+   if (!std::filesystem::exists(root_dir)) {
+     bool rv = std::filesystem::create_directory(root_dir);
+     if (!rv) {
+@@ -346,6 +630,8 @@ void SACSystem::saveCheckpoint(const std::string& checkpoint_dir) const {
+     }
+   }
+ 
++  saveNormalizationMetadata(checkpoint_dir);
++
+   // policy
+   {
+     std::filesystem::path policy_root_dir = root_dir / "policy";
+@@ -424,6 +710,8 @@ void SACSystem::loadCheckpoint(const std::string& checkpoint_dir) {
+   using namespace torchfort;
+   std::filesystem::path root_dir(checkpoint_dir);
+ 
++  checkNormalizationMetadata(checkpoint_dir);
++
+   // policy
+   {
+     auto model_path = root_dir / "policy" / "model.pt";
+@@ -521,12 +809,14 @@ void SACSystem::loadCheckpoint(const std::string& checkpoint_dir) {
+ // are deliberately NOT restored. Suitable for frozen policy prediction, not
+ // for resuming SAC training.
+ //
+-// This historical TorchFort fork has no state-normalizer implementation.
++// Fixed state normalization metadata is checked before loading weights.
+ // The caller must still verify architecture/action bounds and compare
+ // identical feature vectors before claiming CPU/GPU policy equivalence.
+ void SACSystem::loadModel(const std::string& checkpoint_dir) {
+   std::filesystem::path root_dir(checkpoint_dir);
+ 
++  checkNormalizationMetadata(checkpoint_dir);
++
+   auto load_weights = [](auto& pack, const std::filesystem::path& directory) {
+     auto model_path = directory / "model.pt";
+     if (!std::filesystem::exists(model_path)) {
+@@ -602,6 +892,7 @@ torch::Tensor SACSystem::predict(torch::Tensor state) {
+   p_model_.model->to(model_device_);
+   p_model_.model->eval();
+   state = state.to(model_device_);
++  state = normalizeState(state);
+ 
+   // do fwd pass
+   auto action = (p_model_.model)->forwardDeterministic(state);
+@@ -620,6 +911,7 @@ torch::Tensor SACSystem::predictExplore(torch::Tensor state) {
+   p_model_.model->to(model_device_);
+   p_model_.model->eval();
+   state = state.to(model_device_);
++  state = normalizeState(state);
+ 
+   // do fwd pass
+   torch::Tensor action, log_probs;
+@@ -639,6 +931,7 @@ torch::Tensor SACSystem::evaluate(torch::Tensor state, torch::Tensor action) {
+   q_models_target_[0].model->to(model_device_);
+   q_models_target_[0].model->eval();
+   state = state.to(model_device_);
++  state = normalizeState(state);
+   action = action.to(model_device_);
+ 
+   // do fwd pass
+@@ -668,6 +961,10 @@ void SACSystem::trainStep(float& p_loss_val, float& q_loss_val) {
+     sp = sp.to(model_device_);
+     r = r.to(model_device_);
+     d = d.to(model_device_);
++
++    // Normalize sampled observations without modifying raw replay storage.
++    s = normalizeState(s);
++    sp = normalizeState(sp);
+   }
+ 
+   // train step

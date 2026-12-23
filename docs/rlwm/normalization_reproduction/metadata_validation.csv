@@ -1,0 +1,5 @@
+sampling,stage,status
+SINGLE,sac_checkpoint,EXACT
+SINGLE,after_update,EXACT
+ANTI2,sac_checkpoint,EXACT
+ANTI2,after_update,EXACT

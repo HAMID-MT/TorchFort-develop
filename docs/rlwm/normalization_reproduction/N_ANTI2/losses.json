@@ -1,0 +1,7 @@
+{
+  "case": "N_ANTI2",
+  "policy_loss": -0.3870323896408081,
+  "critic_loss": 0.3696870803833008,
+  "updates": 1,
+  "seed": 314159
+}

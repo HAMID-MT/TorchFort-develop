@@ -1,0 +1,15 @@
+{
+  "checkpoint_rejections": 42,
+  "replay_comparisons": 470,
+  "exact_replay_comparisons": 466,
+  "replay_elements": 13235200,
+  "new_transitions": 51200,
+  "maximum_errors": {
+    "s": 0,
+    "sp": 0,
+    "a": 5.960464477539063e-08,
+    "r": 0,
+    "d": 0
+  },
+  "status": "PASS"
+}

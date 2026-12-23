@@ -1,0 +1,14 @@
+{
+  "comparisons": 96,
+  "exact": 96,
+  "categories": {
+    "model": 24,
+    "optimizer": 16,
+    "scheduler": 12,
+    "counter": 24,
+    "replay": 20
+  },
+  "tensor_comparisons": 1288,
+  "element_comparisons": 26119760,
+  "status": "PASS"
+}

@@ -1,0 +1,23 @@
+{
+  "archive_comparisons": 48,
+  "exact_archive_comparisons": 48,
+  "categories": {
+    "model": 12,
+    "optimizer": 8,
+    "scheduler": 6,
+    "counter": 12,
+    "replay": 6,
+    "standardized_state": 4
+  },
+  "tensor_comparisons": 644,
+  "element_comparisons": 13059880,
+  "different_elements": 0,
+  "max_absolute_error": 0.0,
+  "max_relative_l2_error": 0.0,
+  "replay_preservation_checks": 24,
+  "metadata_checks": 4,
+  "sampling_isolation_checks": 48,
+  "intended_sampling_differences": 4,
+  "unexpected_sampling_differences": 0,
+  "status": "PASS_EXACT"
+}

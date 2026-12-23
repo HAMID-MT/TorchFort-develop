@@ -308,6 +308,12 @@ The following table lists the available options by algorithm type:
 +                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
 |                |             | ``actor_sampling_mode``      | string     | Actor sampling: ``single`` (default) or ``anti2`` (antithetic pair per replay state).     |
 +                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
+|                |             | ``state_normalization``      | string     | SAC observation preprocessing: ``none`` (default) or ``fixed``.                           |
++                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
+|                |             | ``state_mean``               | float list | Fixed component-wise observation means.                                                   |
++                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
+|                |             | ``state_std``                | float list | Fixed positive component-wise observation standard deviations.                            |
++                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
 |                |             | ``rho``                      | boolean    | weight average factor for target weights (in some frameworks called rho = 1-tau)          |
 +                +             +------------------------------+------------+-------------------------------------------------------------------------------------------+
 |                |             | ``policy_lag``               | integer    | update frequency for the policy in units of value updates                                 |

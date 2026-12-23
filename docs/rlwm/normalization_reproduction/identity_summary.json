@@ -1,0 +1,15 @@
+{
+  "archive_comparisons": 48,
+  "exact": 48,
+  "categories": {
+    "model": 12,
+    "optimizer": 8,
+    "scheduler": 6,
+    "counter": 12,
+    "replay": 10
+  },
+  "tensor_comparisons": 644,
+  "element_comparisons": 13059880,
+  "metadata_validations": 2,
+  "status": "PASS"
+}

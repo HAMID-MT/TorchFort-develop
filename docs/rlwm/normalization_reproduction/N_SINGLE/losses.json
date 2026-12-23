@@ -1,0 +1,7 @@
+{
+  "case": "N_SINGLE",
+  "policy_loss": -0.38927239179611206,
+  "critic_loss": 0.3696870803833008,
+  "updates": 1,
+  "seed": 314159
+}
