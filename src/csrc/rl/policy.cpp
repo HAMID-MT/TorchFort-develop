@@ -111,6 +111,42 @@ std::tuple<torch::Tensor, torch::Tensor> GaussianPolicy::forwardNoise(torch::Ten
   return std::make_tuple(action, log_prob);
 }
 
+// Evaluate both members of an antithetic pair using one policy
+// network evaluation. Preserve the original squashed Gaussian density.
+std::tuple<torch::Tensor, torch::Tensor>
+GaussianPolicy::forwardAntithetic(torch::Tensor state) {
+  auto pi_dist = getDistribution_(state);
+
+  torch::Tensor positive, negative;
+  std::tie(positive, negative) = pi_dist->rsampleAntithetic();
+
+  auto evaluate = [&](torch::Tensor action) {
+    auto log_prob =
+        torch::sum(torch::flatten(pi_dist->log_prob(action), 1), 1, false);
+
+    if (squashed_) {
+      auto correction = torch::sum(
+          torch::flatten(
+              2. * (std::log(2.) - action -
+                    torch::softplus(-2. * action)), 1),
+          1, false);
+
+      log_prob = log_prob - correction;
+      action = TanhBijector::forward(action);
+    }
+
+    return std::make_tuple(action, log_prob);
+  };
+
+  torch::Tensor a_plus, a_minus, lp_plus, lp_minus;
+  std::tie(a_plus, lp_plus) = evaluate(positive);
+  std::tie(a_minus, lp_minus) = evaluate(negative);
+
+  return std::make_tuple(
+      torch::cat({a_plus, a_minus}, 0),
+      torch::cat({lp_plus, lp_minus}, 0));
+}
+
 torch::Tensor GaussianPolicy::forwardDeterministic(torch::Tensor state) {
   // predict mu is the only part
   auto action = p_mu_log_sigma_->forward(std::vector<torch::Tensor>{state})[0];

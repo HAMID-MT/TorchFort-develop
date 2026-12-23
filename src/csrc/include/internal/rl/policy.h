@@ -115,6 +115,10 @@ public:
   // forward routines
   std::tuple<torch::Tensor, torch::Tensor> evaluateAction(torch::Tensor state, torch::Tensor action);
   std::tuple<torch::Tensor, torch::Tensor> forwardNoise(torch::Tensor state);
+
+  // Return paired actions and log probabilities in [+epsilon, -epsilon]
+  // batch order for variance-reduced SAC actor optimization.
+  std::tuple<torch::Tensor, torch::Tensor> forwardAntithetic(torch::Tensor state);
   torch::Tensor forwardDeterministic(torch::Tensor state);
 
 protected:

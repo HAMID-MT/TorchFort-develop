@@ -63,8 +63,21 @@ SACSystem::SACSystem(const char* name, const YAML::Node& system_node, int model_
   if (algo_node["parameters"]) {
     auto params = get_params(algo_node["parameters"]);
     std::set<std::string> supported_params{"batch_size", "num_critics", "nstep", "nstep_reward_reduction",
-                                           "gamma",      "rho",         "alpha", "target_entropy"};
+                                           "gamma",      "rho",         "alpha", "target_entropy", "actor_sampling_mode"};
     check_params(supported_params, params.keys());
+    // Preserve historical SAC sampling unless explicitly enabled.
+    const auto actor_sampling_mode =
+        params.get_param<std::string>("actor_sampling_mode", "single")[0];
+
+    if (actor_sampling_mode == "single") {
+      actor_antithetic_ = false;
+    } else if (actor_sampling_mode == "anti2") {
+      actor_antithetic_ = true;
+    } else {
+      THROW_INVALID_USAGE(
+          "actor_sampling_mode must be single or anti2.");
+    }
+
     batch_size_ = params.get_param<int>("batch_size")[0];
     num_critics_ = params.get_param<int>("num_critics", 2)[0];
     gamma_ = params.get_param<float>("gamma")[0];
@@ -659,7 +672,7 @@ void SACSystem::trainStep(float& p_loss_val, float& q_loss_val) {
 
   // train step
   train_sac(p_model_, q_models_, q_models_target_, s, sp, a, r, d, alpha_model_, alpha_optimizer_, alpha_lr_scheduler_,
-            target_entropy_, static_cast<float>(std::pow(gamma_, nstep_)), rho_, p_loss_val, q_loss_val);
+            target_entropy_, static_cast<float>(std::pow(gamma_, nstep_)), rho_, p_loss_val, q_loss_val, actor_antithetic_);
 }
 
 } // namespace off_policy

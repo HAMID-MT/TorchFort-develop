@@ -16,6 +16,7 @@
  */
 
 #pragma once
+#include <tuple>
 #include <cmath>
 #include <torch/torch.h>
 
@@ -44,6 +45,14 @@ public:
   torch::Tensor rsample() {
     auto noise = torch::empty_like(mu_).normal_(0., 1.);
     return torch::Tensor(mu_ + sigma_ * noise).clone();
+  }
+
+  // Draw one Gaussian perturbation and its antithetic counterpart.
+  // Both samples retain the original Gaussian marginal distribution.
+  std::tuple<torch::Tensor, torch::Tensor> rsampleAntithetic() {
+    auto noise = torch::empty_like(mu_).normal_(0., 1.);
+    auto perturbation = sigma_ * noise;
+    return std::make_tuple(mu_ + perturbation, mu_ - perturbation);
   }
 
   torch::Tensor log_prob(torch::Tensor value) {

@@ -58,7 +58,8 @@ void train_sac(const PolicyPack& p_model, const std::vector<ModelPack>& q_models
                torch::Tensor d_tensor, const std::shared_ptr<AlphaModel>& alpha_model,
                const std::shared_ptr<torch::optim::Optimizer>& alpha_optimizer,
                const std::shared_ptr<BaseLRScheduler>& alpha_lr_scheduler, const T& target_entropy, const T& gamma,
-               const T& rho, T& p_loss_val, T& q_loss_val) {
+               const T& rho, T& p_loss_val, T& q_loss_val,
+               bool actor_antithetic = false) {
 
   // nvtx marker
   torchfort::nvtx::rangePush("torchfort_train_sac");
@@ -215,15 +216,37 @@ void train_sac(const PolicyPack& p_model, const std::vector<ModelPack>& q_models
   p_model.model->train();
 
   torch::Tensor action_old_pred_tensor, action_old_pred_log_prob;
-  std::tie(action_old_pred_tensor, action_old_pred_log_prob) = (p_model.model)->forwardNoise(state_old_tensor);
+  auto actor_states = state_old_tensor;
 
-  // Use all Qs
-  // attention: we need to use gradient ASCENT on L here, which means we need to do gradient DESCENT on -L
+  if (actor_antithetic) {
+    // Pair each observation with opposite Gaussian perturbations.
+    // Keep the original replay batch for critic and alpha updates.
+    auto gaussian =
+        std::dynamic_pointer_cast<GaussianPolicy>(p_model.model);
+
+    if (!gaussian) {
+      THROW_INVALID_USAGE("ANTI2 requires a GaussianPolicy.");
+    }
+
+    std::tie(action_old_pred_tensor, action_old_pred_log_prob) =
+        gaussian->forwardAntithetic(state_old_tensor);
+
+    // Batch ordering must match the positive and negative action blocks.
+    actor_states = torch::cat(
+        {state_old_tensor, state_old_tensor}, 0);
+
+  } else {
+    std::tie(action_old_pred_tensor, action_old_pred_log_prob) =
+        (p_model.model)->forwardNoise(state_old_tensor);
+  }
+
+  // Select the minimum Q independently for every sampled action.
+  // The existing mean reduction averages both antithetic members.
   torch::Tensor q_tens = torch::squeeze(
-      q_models[0].model->forward(std::vector<torch::Tensor>{state_old_tensor, action_old_pred_tensor})[0], 1);
+      q_models[0].model->forward(std::vector<torch::Tensor>{actor_states, action_old_pred_tensor})[0], 1);
   for (int i = 1; i < q_models.size(); ++i) {
     auto q_tmp_tensor = torch::squeeze(
-        q_models[i].model->forward(std::vector<torch::Tensor>{state_old_tensor, action_old_pred_tensor})[0], 1);
+        q_models[i].model->forward(std::vector<torch::Tensor>{actor_states, action_old_pred_tensor})[0], 1);
     q_tens = torch::minimum(q_tens, q_tmp_tensor);
   }
   // entropy regularization
@@ -395,6 +418,8 @@ private:
   std::shared_ptr<Comm> system_comm_;
 
   // some parameters
+  // Optional variance reduction for SAC actor optimization only.
+  bool actor_antithetic_ = false;
   int batch_size_;
   int num_critics_;
   int nstep_;
