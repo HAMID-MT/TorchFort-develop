@@ -420,6 +420,28 @@ private:
   // some parameters
   // Optional variance reduction for SAC actor optimization only.
   bool actor_antithetic_ = false;
+
+  // Optional fixed observation normalization.
+  bool state_normalization_fixed_ = false;
+  torch::Tensor state_mean_;
+  torch::Tensor state_std_;
+  torch::Tensor state_mean_fp32_device_;
+  torch::Tensor state_std_fp32_device_;
+  torch::Tensor state_mean_fp64_device_;
+  torch::Tensor state_std_fp64_device_;
+
+
+  torch::Tensor normalizeState(torch::Tensor state) const;
+
+  void saveNormalizationMetadata(
+      const std::string& checkpoint_dir) const;
+
+  void checkNormalizationMetadata(
+      const std::string& checkpoint_dir) const;
+
+  void checkNormalizationComm(MPI_Comm mpi_comm) const;
+
+
   int batch_size_;
   int num_critics_;
   int nstep_;
